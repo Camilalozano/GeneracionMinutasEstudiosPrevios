@@ -729,7 +729,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 actor_actual = st.text_input(
-    "👤 Responsable de la acción (usuario actual)",
+    "👤 Responsable de la acción",
     value=st.session_state.get("actor_actual", ""),
     help="Campo opcional. Si se diligencia, este nombre se registra en la bitácora para control institucional y trazabilidad legal.",
 )
