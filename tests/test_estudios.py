@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class EstudiosTests(unittest.TestCase):
-    def test_motor_y_plantilla_historicos(self):
+    def test_motor_historico(self):
         old = subprocess.check_output(['git', 'show', '7ebb910:streamlit_app.py'], cwd=ROOT).decode('utf-8')
         current = (ROOT/'streamlit_app.py').read_text(encoding='utf-8')
         for name in ['generar_documentos', 'supabase_request',
@@ -20,8 +20,6 @@ class EstudiosTests(unittest.TestCase):
                      for s in [old, current]]
             self.assertEqual(ast.dump(nodes[0]), ast.dump(nodes[1]))
         self.assertNotIn('from minutas', current)
-        self.assertEqual((ROOT/'Plantilla.docx').read_bytes(), subprocess.check_output(
-            ['git', 'show', '7ebb910:Plantilla.docx'], cwd=ROOT))
 
     @patch('requests.request', side_effect=AssertionError('Sin red en pruebas'))
     def test_formulario_genera_solo_estudio(self, _):
@@ -80,6 +78,43 @@ class EstudiosTests(unittest.TestCase):
                 record = namespace['normalizar_registro_estudios'](data)
                 self.assertIsNone(record['requiere_licencias_si'])
                 self.assertEqual(record['requiere_licencias_no'], 'X')
+
+    def test_campos_y_formato_de_la_plantilla_real(self):
+        import re
+        from docx import Document
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import pandas as pd
+
+        source = ast.parse((ROOT/'streamlit_app.py').read_text(encoding='utf-8'))
+        names = {'replace_text_in_paragraph', 'formatear_fecha_documento', 'diligenciar_documento'}
+        nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        namespace = {'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
+                     'LICENCIAS_FIJAS': {'requiere_licencias_si': '', 'requiere_licencias_no': 'X'}}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), '<test>', 'exec'), namespace)
+        columns = next(ast.literal_eval(n.value) for n in source.body if isinstance(n, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == 'PLANTILLA_VARIABLES' for t in n.targets))
+        data = {field: f'Dato de prueba {field}' for field in columns}
+        data['hoy'] = '2026-04-03'
+        filename = ROOT/'Plantilla.docx'
+        template = Document(filename)
+        with filename.open('rb') as stream:
+            generated = namespace['diligenciar_documento'](stream, pd.Series(data))
+        before = '\n'.join(p.text for p in template.paragraphs)
+        after = '\n'.join(p.text for p in generated.paragraphs)
+        markers = set(re.findall(r'\{\{(\w+)\}\}', before))
+        self.assertEqual(markers, set(columns) | set(namespace['LICENCIAS_FIJAS']))
+        self.assertNotRegex(after, r'\{\{\w+\}\}')
+        for field in columns:
+            if field != 'hoy':
+                self.assertIn(data[field], after)
+        original = next(p for p in template.paragraphs if '{{supervisor_cargo}}' in p.text)
+        filled = next(p for p in generated.paragraphs if data['supervisor_cargo'] in p.text)
+        original_runs = [run for run in original.runs if run.text and '{{' not in run.text]
+        self.assertTrue(original_runs)
+        self.assertEqual([(run.text, run.bold, run.italic) for run in original_runs],
+                         [(run.text, run.bold, run.italic) for run in filled.runs
+                          if run.text and data['supervisor_cargo'] not in run.text])
 
     def test_fecha_en_plantilla_real_carga_masiva(self):
         import pandas as pd

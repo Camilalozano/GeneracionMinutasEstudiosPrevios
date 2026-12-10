@@ -86,17 +86,34 @@ st.markdown("""
 
 # ============== FUNCIONES ==============
 def replace_text_in_paragraph(paragraph, key, value):
+    """Sustituye un marcador sin alterar el formato del texto contiguo."""
     placeholder = "{{" + key + "}}"
+    runs = paragraph.runs
+    full_text = "".join(run.text for run in runs)
+    if placeholder not in full_text:
+        return
+
     value_str = str(value) if value is not None else ""
-    full_text = "".join(run.text for run in paragraph.runs)
-    if placeholder in full_text:
-        replaced_text = full_text.replace(placeholder, value_str)
-        if paragraph.runs:
-            paragraph.runs[0].text = replaced_text
-            for run in paragraph.runs[1:]:
-                run.text = ""
-        else:
-            paragraph.add_run(replaced_text)
+    spans = []
+    offset = 0
+    for run in runs:
+        end = offset + len(run.text)
+        if end > offset:
+            spans.append((run, offset, end))
+        offset = end
+
+    # Al recorrer de derecha a izquierda, los índices pendientes siguen vigentes.
+    start = full_text.rfind(placeholder)
+    while start >= 0:
+        stop = start + len(placeholder)
+        for run, run_start, run_end in spans:
+            if run_end <= start or run_start >= stop:
+                continue
+            left = max(start - run_start, 0)
+            right = stop - run_start
+            replacement = value_str if run_start <= start else ""
+            run.text = run.text[:left] + replacement + run.text[right:]
+        start = full_text.rfind(placeholder, 0, start)
 
 
 def formatear_fecha_documento(valor=None):
